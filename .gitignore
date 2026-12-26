@@ -1,0 +1,12 @@
+.env
+.venv/
+__pycache__/
+node_modules/
+data/
+backend/.env
+.next/
+
+backend/uvicorn*.log
+backend/uvicorn.pid
+backend/analyze_*
+backend/*.json

@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repo RAG Explorer</title>
+<style>
+  :root {
+    --bg: #f4f6f8; --card: #ffffff; --fg: #16202b; --muted: #5c6b7a;
+    --border: #dde3ea; --accent: #2563eb; --accent-fg: #ffffff;
+    --chip: #eef2ff; --err: #b91c1c; --ok: #15803d;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f141a; --card: #161d26; --fg: #e6edf3; --muted: #93a1b1;
+      --border: #2a3441; --accent: #4f83f1; --accent-fg: #ffffff;
+      --chip: #1d2a44; --err: #f87171; --err-bg: #2a1517;
+      --ok: #4ade80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--fg); line-height: 1.5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  header { padding: 18px 16px 0; }
+  header h1 { max-width: 1000px; margin: 0 auto 14px; font-size: 20px; font-weight: 700; }
+  main { max-width: 1000px; margin: 0 auto; padding: 0 16px 32px; }
+  .panel {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px; margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  input[type="text"] {
+    flex: 1 1 240px; min-width: 0; padding: 9px 12px; font-size: 15px;
+    color: var(--fg); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 8px;
+  }
+  input[type="text"]:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    padding: 9px 16px; font-size: 15px; font-weight: 600; cursor: pointer;
+    color: var(--accent-fg); background: var(--accent);
+    border: 1px solid transparent; border-radius: 8px;
+  }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .check { font-size: 14px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; }
+  .status { margin-top: 12px; font-size: 14px; color: var(--muted); }
+  .bar {
+    margin-top: 12px; height: 8px; overflow: hidden;
+    background: var(--border); border-radius: 999px;
+  }
+  .bar-fill {
+    height: 100%; width: 0; background: var(--accent);
+    border-radius: 999px; transition: width .4s ease;
+  }
+  #index-count { margin-top: 6px; font-size: 14px; color: var(--muted); }
+  .error {
+    margin-top: 12px; padding: 10px 12px; font-size: 14px;
+    color: var(--err); background: var(--err-bg, rgba(185, 28, 28, .08));
+    border: 1px solid var(--err); border-radius: 8px; white-space: pre-wrap;
+  }
+  .spinner {
+    display: inline-block; width: 13px; height: 13px; margin-right: 7px;
+    vertical-align: -2px; border: 2px solid var(--muted);
+    border-top-color: transparent; border-radius: 50%;
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  [hidden] { display: none !important; }
+  .repo-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; }
+  .repo-line a { font-size: 17px; font-weight: 700; color: var(--accent); text-decoration: none; word-break: break-all; }
+  .repo-line a:hover { text-decoration: underline; }
+  .sha { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; color: var(--muted); }
+  .section-label { margin: 14px 0 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge {
+    background: var(--chip); border: 1px solid var(--border); color: var(--fg);
+    border-radius: 999px; padding: 3px 11px; font-size: 13px;
+  }
+  .counts { display: flex; gap: 10px; flex-wrap: wrap; }
+  .stat {
+    flex: 1 1 110px; text-align: center; padding: 10px 8px;
+    border: 1px solid var(--border); border-radius: 8px; background: var(--bg);
+  }
+  .stat b { display: block; font-size: 24px; line-height: 1.2; }
+  .stat span { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+  #diagram { overflow-x: auto; padding-top: 4px; }
+  #diagram svg { max-width: 100%; height: auto; }
+  .note { font-size: 14px; color: var(--muted); }
+  .msg { margin-top: 14px; border-top: 1px solid var(--border); padding-top: 12px; }
+  .msg .who { font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  .answer { white-space: pre-wrap; word-break: break-word; font-size: 15px; }
+  .thinking { color: var(--muted); font-style: italic; }
+  ul.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; padding: 0; }
+  .chips a, .chips span {
+    display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px; padding: 3px 9px; border-radius: 999px;
+    background: var(--chip); border: 1px solid var(--border);
+    color: var(--fg); text-decoration: none; word-break: break-all;
+  }
+  .chips a:hover { border-color: var(--accent); }
+</style>
+</head>
+<body>
+<header><h1>Repo RAG Explorer</h1></header>
+<main>
+  <section class="panel">
+    <form id="analyze-form" class="row" autocomplete="off">
+      <input type="text" id="slug" placeholder="owner/repo (e.g. fastapi/fastapi)" aria-label="owner/repo" required>
+      <label class="check"><input type="checkbox" id="refresh"> force refresh</label>
+      <button type="submit" id="analyze-btn">Analyze</button>
+      <button type="button" id="index-btn">Index repo</button>
+    </form>
+    <div id="status" class="status" role="status"></div>
+    <div id="error" class="error" hidden></div>
+
+    <div id="index-progress" hidden>
+      <div class="bar"><div id="index-bar" class="bar-fill"></div></div>
+      <div id="index-count" class="note"></div>
+    </div>
+
+    <div id="summary" hidden>
+      <div class="repo-line">
+        <a id="repo-link" target="_blank" rel="noopener"></a>
+        <span class="sha" id="sha"></span>
+      </div>
+
+      <div class="section-label">Stack</div>
+      <div id="badges" class="badges"></div>
+
+      <div class="section-label">Counts</div>
+      <div id="counts" class="counts"></div>
+
+      <div class="section-label">Frontend &harr; Backend flow</div>
+      <div id="diagram"></div>
+      <div id="diagram-note" class="note" hidden></div>
+    </div>
+  </section>
+
+  <section class="panel" id="chat-panel">
+    <div class="section-label" style="margin-top:0">Ask about this repo</div>
+    <form id="ask-form" class="row" autocomplete="off">
+      <input type="text" id="question" placeholder="e.g. How does login flow work?" aria-label="question" maxlength="1000">
+      <button type="submit" id="ask-btn" disabled>Send</button>
+    </form>
+    <div id="chat"></div>
+  </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.0/dist/mermaid.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var API = "http://127.0.0.1:8000";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { owner: "", repo: "", sha: "", slug: "", indexed: false };
+  var uid = 0;
+  var timer = null;
+  var indexPoll = null;
+
+  if (typeof mermaid !== "undefined") {
+    mermaid.initialize({ startOnLoad: false, securityLevel: "strict" });
+  }
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+
+  function setStatus(text, busy) {
+    var s = $("status");
+    s.textContent = "";
+    if (busy) s.appendChild(el("span", "spinner"));
+    s.appendChild(document.createTextNode(text));
+  }
+
+  function clearStatus() { $("status").textContent = ""; }
+
+  function showError(msg) {
+    var e = $("error");
+    e.textContent = msg;
+    e.hidden = false;
+  }
+  function clearError() { $("error").hidden = true; $("error").textContent = ""; }
+
+  function detailOf(res, fallback) {
+    return res.json().then(function (b) {
+      if (b && typeof b.detail === "string" && b.detail) return b.detail;
+      return fallback;
+    }).catch(function () { return fallback; });
+  }
+
+  /* ---------- analyze ---------- */
+
+  $("analyze-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    runAnalyze();
+  });
+
+  function runAnalyze() {
+    var raw = $("slug").value.trim();
+    var m = /^([^/\s]+)\/([^/\s]+)$/.exec(raw);
+    if (!m) {
+      showError("Enter a repository as owner/repo, e.g. fastapi/fastapi");
+      return;
+    }
+    var owner = m[1], repo = m[2];
+    var refresh = $("refresh").checked;
+    state.slug = owner + "/" + repo;
+
+    clearError();
+    $("summary").hidden = true;
+    $("analyze-btn").disabled = true;
+    var t0 = Date.now();
+    setStatus("Analyzing " + owner + "/" + repo + " \u2014 first run can take 30\u201370s\u2026", true);
+    timer = setInterval(function () {
+      var s = Math.round((Date.now() - t0) / 1000);
+      setStatus("Analyzing " + owner + "/" + repo + " \u2014 " + s + "s elapsed (first run can take 30\u201370s)\u2026", true);
+    }, 1000);
+
+    fetch(API + "/analyze?owner=" + encodeURIComponent(owner) +
+          "&repo=" + encodeURIComponent(repo) + "&refresh=" + (refresh ? "true" : "false"))
+      .then(function (res) {
+        if (!res.ok) return detailOf(res, "Analyze failed (HTTP " + res.status + ")").then(function (d) { throw new Error(d); });
+        return res.json();
+      })
+      .then(function (data) {
+        clearStatus();
+        renderSummary(data);
+        checkIndexed(owner, repo);
+      })
+      .catch(function (err) {
+        clearStatus();
+        showError(err.message || String(err));
+      })
+      .then(function () {
+        clearInterval(timer);
+        $("analyze-btn").disabled = false;
+      });
+  }
+
+  function renderSummary(d) {
+    state.owner = d.repo.split("/")[0] || "";
+    state.repo = d.repo.split("/")[1] || "";
+    state.sha = typeof d.sha === "string" ? d.sha : "";
+
+    var link = $("repo-link");
+    link.textContent = d.repo;
+    link.href = "https://github.com/" + d.repo;
+    var short = state.sha ? state.sha.slice(0, 7) : "";
+    var shaEl = $("sha");
+    shaEl.textContent = short ? "@" + short : "";
+    shaEl.title = state.sha || "";
+
+    var badges = $("badges");
+    badges.textContent = "";
+    var stack = d.stack || {};
+    var labels = Object.keys(stack);
+    if (!labels.length) {
+      badges.appendChild(el("span", "note", "No known stack detected"));
+    } else {
+      labels.forEach(function (label) {
+        var files = Array.isArray(stack[label]) ? stack[label] : [];
+        var b = el("span", "badge", label);
+        if (files.length) b.title = files.join(", ");
+        badges.appendChild(b);
+      });
+    }
+
+    var counts = $("counts");
+    counts.textContent = "";
+    [["Routes", d.routes], ["Calls", d.calls], ["Links", d.links]].forEach(function (pair) {
+      var n = Array.isArray(pair[1]) ? pair[1].length : (typeof pair[1] === "number" ? pair[1] : 0);
+      var card = el("div", "stat");
+      card.appendChild(el("b", null, String(n)));
+      card.appendChild(el("span", null, pair[0]));
+      counts.appendChild(card);
+    });
+
+    $("summary").hidden = false;
+    renderDiagram(typeof d.mermaid === "string" ? d.mermaid : "");
+  }
+
+  function renderDiagram(code) {
+    var box = $("diagram");
+    var note = $("diagram-note");
+    box.textContent = "";
+    note.hidden = true;
+
+    var lines = code.split("\n").filter(function (l) { return l.trim(); });
+    if (lines.length < 2) {
+      note.textContent = "No frontend\u2194backend links found for this repo.";
+      note.hidden = false;
+      return;
+    }
+    if (typeof mermaid === "undefined") {
+      note.textContent = "Mermaid failed to load (CDN unreachable) \u2014 diagram not rendered.";
+      note.hidden = false;
+      return;
+    }
+
+    var id = "mmd-" + (++uid);
+    var p;
+    try {
+      p = mermaid.render(id, code);
+    } catch (err) {
+      note.textContent = "Diagram render error: " + (err && err.message ? err.message : err);
+      note.hidden = false;
+      return;
+    }
+    Promise.resolve(p).then(function (out) {
+      var svg = out && out.svg ? out.svg : out;
+      var node = new DOMParser().parseFromString(String(svg), "image/svg+xml").documentElement;
+      node.setAttribute("max-width", "100%");
+      box.appendChild(node);
+    }).catch(function (err) {
+      note.textContent = "Diagram render error: " + (err && err.message ? err.message : err);
+      note.hidden = false;
+    });
+  }
+
+  /* ---------- index ---------- */
+
+  function updateAskEnabled() {
+    $("ask-btn").disabled = !state.indexed;
+  }
+
+  function showIndexBar(done, total, text) {
+    $("index-progress").hidden = false;
+    $("index-bar").style.width = (total > 0 ? Math.round((done / total) * 100) : 0) + "%";
+    $("index-count").textContent = text;
+  }
+
+  function hideIndexBar() {
+    $("index-progress").hidden = true;
+    $("index-bar").style.width = "0%";
+    $("index-count").textContent = "";
+  }
+
+  function finishIndex() {
+    clearInterval(indexPoll);
+    indexPoll = null;
+    $("index-btn").disabled = false;
+    $("analyze-btn").disabled = false;
+    updateAskEnabled();
+  }
+
+  function checkIndexed(owner, repo) {
+    fetch(API + "/index/status?owner=" + encodeURIComponent(owner) + "&repo=" + encodeURIComponent(repo))
+      .then(function (res) {
+        if (!res.ok) throw new Error("status HTTP " + res.status);
+        return res.json();
+      })
+      .then(function (s) {
+        if (s && s.state === "done" && state.slug === owner + "/" + repo) {
+          state.indexed = true;
+          updateAskEnabled();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function startIndex() {
+    var raw = $("slug").value.trim();
+    var m = /^([^/\s]+)\/([^/\s]+)$/.exec(raw);
+    if (!m) {
+      showError("Enter a repository as owner/repo, e.g. fastapi/fastapi");
+      return;
+    }
+    var owner = m[1], repo = m[2];
+    clearError();
+    state.owner = owner;
+    state.repo = repo;
+    state.slug = owner + "/" + repo;
+    state.indexed = false;
+    updateAskEnabled();
+    $("index-btn").disabled = true;
+    $("analyze-btn").disabled = true;
+    showIndexBar(0, 0, "Starting\u2026");
+
+    fetch(API + "/index", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ owner: owner, repo: repo })
+    }).then(function (res) {
+      if (!res.ok) return detailOf(res, "Index failed (HTTP " + res.status + ")").then(function (d) { throw new Error(d); });
+      return res.json();
+    }).then(function (data) {
+      showIndexBar(0, data && typeof data.total === "number" ? data.total : 0, "Starting\u2026");
+      pollIndex(owner, repo);
+    }).catch(function (err) {
+      finishIndex();
+      showError(err.message || String(err));
+      checkIndexed(owner, repo);
+    });
+  }
+
+  function pollIndex(owner, repo) {
+    clearInterval(indexPoll);
+    indexPoll = setInterval(function () {
+      fetch(API + "/index/status?owner=" + encodeURIComponent(owner) + "&repo=" + encodeURIComponent(repo))
+        .then(function (res) {
+          if (!res.ok) throw new Error("status HTTP " + res.status);
+          return res.json();
+        })
+        .then(renderIndexStatus)
+        .catch(function () {});
+    }, 2000);
+  }
+
+  function renderIndexStatus(s) {
+    if (!s) return;
+    var st = s.state || "idle";
+    var done = typeof s.done === "number" ? s.done : 0;
+    var total = typeof s.total === "number" ? s.total : 0;
+    if (st === "running" || st === "idle") {
+      showIndexBar(done, total, "Indexing\u2026 " + done + "/" + total + " files" +
+        (s.current ? " \u2014 " + s.current : ""));
+      return;
+    }
+    if (st === "done") {
+      finishIndex();
+      hideIndexBar();
+      state.indexed = true;
+      if (typeof s.sha === "string" && s.sha) state.sha = s.sha;
+      updateAskEnabled();
+      setStatus("Indexed " + state.slug + " \u2014 " +
+        (typeof s.chunks === "number" ? s.chunks : 0) + " chunks" +
+        (state.sha ? " @" + state.sha.slice(0, 7) : ""), false);
+      return;
+    }
+    if (st === "error") {
+      finishIndex();
+      hideIndexBar();
+      showError(typeof s.error === "string" && s.error ? s.error : "indexing failed, please try again");
+    }
+  }
+
+  $("index-btn").addEventListener("click", function () {
+    startIndex();
+  });
+
+  $("slug").addEventListener("input", function () {
+    var raw = $("slug").value.trim();
+    if (state.slug && raw !== state.slug) {
+      state.indexed = false;
+      updateAskEnabled();
+    }
+  });
+
+  /* ---------- chat ---------- */
+
+  function appendMsg(who) {
+    var wrap = el("div", "msg");
+    wrap.appendChild(el("div", "who", who));
+    var body = el("div");
+    wrap.appendChild(body);
+    $("chat").appendChild(wrap);
+    wrap.scrollIntoView({ block: "nearest" });
+    return body;
+  }
+
+  function parseSource(s) {
+    var m = /^(.*):(\d+)(?:-(\d+))?$/.exec(s);
+    if (!m) return null;
+    var start = parseInt(m[2], 10);
+    var end = m[3] ? parseInt(m[3], 10) : start;
+    return { path: m[1], start: start, end: end };
+  }
+
+  function addSources(container, sources) {
+    if (!sources || !sources.length) return;
+    var ul = document.createElement("ul");
+    ul.className = "chips";
+    sources.forEach(function (s) {
+      var li = document.createElement("li");
+      var parsed = parseSource(String(s));
+      var node;
+      if (parsed && state.owner && state.repo && state.sha) {
+        node = document.createElement("a");
+        node.href = "https://github.com/" + state.owner + "/" + state.repo +
+          "/blob/" + state.sha + "/" + parsed.path +
+          "#L" + parsed.start + "-L" + parsed.end;
+        node.target = "_blank";
+        node.rel = "noopener";
+      } else {
+        node = document.createElement("span");
+      }
+      node.textContent = String(s);
+      li.appendChild(node);
+      ul.appendChild(li);
+    });
+    container.appendChild(ul);
+  }
+
+  $("ask-form").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    runAsk();
+  });
+
+  function runAsk() {
+    var q = $("question").value.trim();
+    if (!q) return;
+    if (!state.owner || !state.repo) {
+      showError("Analyze a repository first.");
+      return;
+    }
+    if (!state.indexed) {
+      showError("Index the repository first.");
+      return;
+    }
+    clearError();
+
+    var userBody = appendMsg("You");
+    userBody.className = "answer";
+    userBody.textContent = q;
+    $("question").value = "";
+
+    var botBody = appendMsg("Repo RAG");
+    botBody.className = "thinking";
+    botBody.textContent = "Searching indexed code\u2026";
+
+    $("ask-btn").disabled = true;
+
+    fetch(API + "/ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ owner: state.owner, repo: state.repo, question: q })
+    }).then(function (res) {
+      if (!res.ok) return detailOf(res, "Ask failed (HTTP " + res.status + ")").then(function (d) { throw new Error(d); });
+      return res.json();
+    }).then(function (data) {
+      botBody.className = "answer";
+      botBody.textContent = typeof data.answer === "string" ? data.answer : String(data.answer || "");
+      addSources(botBody, data.sources);
+    }).catch(function (err) {
+      botBody.className = "answer";
+      botBody.textContent = "Error: " + (err.message || String(err));
+    }).then(function () {
+      $("ask-btn").disabled = false;
+      botBody.scrollIntoView({ block: "nearest" });
+    });
+  }
+})();
+</script>
+</body>
+</html>
