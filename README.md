@@ -1,4 +1,4 @@
-# Repo RAG Explorer
+# Codebase Compass
 
 A local tool that combines **RAG (retrieval-augmented generation)** with **architecture extraction** for public GitHub repositories.
 
@@ -34,7 +34,7 @@ flowchart LR
 
 ## Setup (Windows)
 
-Prerequisites: **Python 3.11+**, **Docker Desktop**, Git.
+Prerequisites: **Python 3.11+ (tested on 3.14)**, **Docker Desktop**, Git.
 
 ### 1. Python venv + dependencies
 
@@ -70,7 +70,7 @@ Then edit `backend/.env` and fill in your values (placeholders only in `.env.exa
 | --- | --- |
 | `GITHUB_TOKEN` | Optional GitHub token; raises API rate limits. |
 | `GROQ_API_KEY` | Groq API key used to generate answers. |
-| `GROQ_MODEL` | Groq chat model name, e.g. `llama-3.3-70b-versatile`. |
+| `GROQ_MODEL` | Groq chat model name, e.g. `openai/gpt-oss-120b`. |
 | `QDRANT_URL` | Vector store URL, `http://localhost:6333`. |
 
 ### 4. Run the backend
