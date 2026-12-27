@@ -1,4 +1,4 @@
-import re, time, threading
+import os, re, time, threading
 from collections import deque
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +11,9 @@ from indexer import index_repo
 from ingest import get_tree, keep
 from embeddings import COLLECTION
 from qdrant_client_factory import get_client
+from dotenv import load_dotenv
+
+load_dotenv()
 
 app = FastAPI(title="Repo Analyzer")
 
@@ -23,8 +26,14 @@ app.add_middleware(
 
 SLUG = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
-ASK_LIMIT, ASK_WINDOW = 10, 60.0
-IDX_LIMIT, IDX_WINDOW = 3, 3600.0
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name) or default)
+    except ValueError:
+        return default
+
+ASK_LIMIT, ASK_WINDOW = _env_int("ASK_LIMIT_PER_MIN", 10), 60.0
+IDX_LIMIT, IDX_WINDOW = _env_int("INDEX_LIMIT_PER_HOUR", 3), 3600.0
 MAX_FILES = 400
 _hits = {}
 _idx_hits = {}

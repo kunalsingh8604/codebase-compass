@@ -2,15 +2,18 @@ import sys, re, json
 from ingest import get_tree, fetch_file
 
 SKIP = {"node_modules", ".git", "dist", "build", ".next", "tests", "test", "docs", "docs_src", "__pycache__", ".venv", "venv"}
-EXT = {".py", ".js", ".jsx", ".ts", ".tsx"}
+EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".html"}
 
 # Backend: @app.get("/x"), @router.post("/x"), app.get("/x", ...) (Express)
 PY_ROUTE = re.compile(r'@\w+\.(get|post|put|delete|patch)\(\s*["\']([^"\']+)["\']', re.S)
 JS_ROUTE = re.compile(r'\b(?:app|router)\.(get|post|put|delete|patch)\(\s*["\'`]([^"\'`]+)["\'`]')
 # Frontend: axios.get("/x"), axios({url, method}), fetch("/x", {method: "POST"}) (multi-line)
-AXIOS = re.compile(r'\baxios\.(get|post|put|delete|patch)\(\s*["\'`]([^"\'`]+)["\'`]')
+# pehla arg expression bhi ho sakta hai: fetch(API + "/x"), fetch(`${API}/x`, {method:"POST"})
+AXIOS = re.compile(r'\baxios\.(get|post|put|delete|patch)\(\s*([^,()\'"`]*?)?["\'`]([^"\'`]*)["\'`]')
 AXIOS_OBJ = re.compile(r'\baxios\s*\(\s*\{((?:[^{}]|\{[^{}]*\})*?)\}', re.S)
-FETCH = re.compile(r'\bfetch\(\s*["\'`]([^"\'`]+)["\'`](?:\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?method:\s*["\'](\w+)["\'])?', re.S)
+FETCH = re.compile(r'\bfetch\(\s*([^,()\'"`]*?)?["\'`]([^"\'`]*)["\'`](?:\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?method:\s*["\'](\w+)["\'])?', re.S)
+# HTML: sirf <script> blocks ka content scan karo (line no poori html file ke)
+SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S | re.I)
 # Next.js: app/api/**/route.ts -> /api/... (App Router), pages/api/**.ts -> /api/... (Pages Router)
 NEXT_APP = re.compile(r'^(?:src/)?app/api/(.*/)?route\.[^.]+$')
 NEXT_PAGES = re.compile(r'^(?:src/)?pages/api/(.+)\.(?:tsx?|jsx?)$')
@@ -38,6 +41,14 @@ def norm(url):
     url = re.sub(r'\{[^}]*\}', '{id}', url)           # FastAPI {user_id}
     return url.split("?")[0].rstrip("/") or "/"
 
+def call_path(prefix, lit):
+    # expression form: prefix ya ${...} hone pe literal ke first "/" se path lo, query norm khud kaat deta hai
+    if prefix or "${" in lit:
+        i = lit.find("/")
+        if i >= 0:
+            lit = lit[i:]
+    return norm(lit)
+
 def seg_path(rel):
     # (group) folder skip, [id] -> {id}
     segs = [s for s in rel.split("/") if s and not (s.startswith("(") and s.endswith(")"))]
@@ -46,6 +57,23 @@ def seg_path(rel):
 
 def lineno(code, pos):
     return code.count("\n", 0, pos) + 1
+
+def find_calls(txt, full, base, path):
+    # txt = scan text, base = txt ka offset full text me (line no full se milti hai)
+    out = []
+    for m in AXIOS.finditer(txt):
+        out.append({"method": m.group(1).upper(), "path": call_path(m.group(2), m.group(3)),
+                    "at": f"{path}:{lineno(full, base + m.start())}"})
+    for m in AXIOS_OBJ.finditer(txt):
+        um = re.search(r'url:\s*["\'`]([^"\'`]+)["\'`]', m.group(1))
+        if um:
+            mm = re.search(r'method:\s*["\'](\w+)["\']', m.group(1))
+            out.append({"method": (mm.group(1) if mm else "GET").upper(), "path": norm(um.group(1)),
+                        "at": f"{path}:{lineno(full, base + m.start())}"})
+    for m in FETCH.finditer(txt):
+        out.append({"method": (m.group(3) or "GET").upper(), "path": call_path(m.group(1), m.group(2)),
+                    "at": f"{path}:{lineno(full, base + m.start())}"})
+    return out
 
 def sfn_use_re(names):
     # NAME( | useServerFn(NAME) | NAME.call(  -> ek hi capture group
@@ -135,6 +163,11 @@ def extract(owner, repo, sha=None, tree=None):
                 handler = mh.group(1) if mh and code.count("\n", m.end(), m.end() + mh.start()) <= 20 else None
                 routes.append({"method": m.group(1).upper(), "path": norm(rpref + m.group(2)),
                                "handler": handler, "at": f"{t['path']}:{ln}"})
+        elif ext == ".html":
+            # sirf <script> blocks se frontend calls; line no poori html file ke relative
+            for sm in SCRIPT.finditer(code):
+                if sm.group(1):
+                    calls += find_calls(sm.group(1), code, sm.start(1), t["path"])
         else:
             # Next.js App Router: app/api/**/route.ts -> /api/... ; handler = exported GET/POST/...
             am = NEXT_APP.match(t["path"])
@@ -156,18 +189,7 @@ def extract(owner, repo, sha=None, tree=None):
             for m in JS_ROUTE.finditer(code):
                 routes.append({"method": m.group(1).upper(), "path": norm(m.group(2)),
                                "at": f"{t['path']}:{lineno(code, m.start())}"})
-            for m in AXIOS.finditer(code):
-                calls.append({"method": m.group(1).upper(), "path": norm(m.group(2)),
-                              "at": f"{t['path']}:{lineno(code, m.start())}"})
-            for m in AXIOS_OBJ.finditer(code):
-                um = re.search(r'url:\s*["\'`]([^"\'`]+)["\'`]', m.group(1))
-                if um:
-                    mm = re.search(r'method:\s*["\'](\w+)["\']', m.group(1))
-                    calls.append({"method": (mm.group(1) if mm else "GET").upper(), "path": norm(um.group(1)),
-                                  "at": f"{t['path']}:{lineno(code, m.start())}"})
-            for m in FETCH.finditer(code):
-                calls.append({"method": (m.group(2) or "GET").upper(), "path": norm(m.group(1)),
-                              "at": f"{t['path']}:{lineno(code, m.start())}"})
+            calls += find_calls(code, code, 0, t["path"])
 
     links = []
     http = [r for r in routes if "path" in r]       # serverfn/edge ke liye HTTP match nahi
